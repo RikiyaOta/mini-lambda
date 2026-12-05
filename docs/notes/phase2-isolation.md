@@ -12,7 +12,7 @@
 | 2   | mount namespace + `pivot_root` で最小 rootfs に切り替える                    | ✅ 11-01         |
 | 3   | cgroup v2: `memory.max` / `cpu.max` / `pids.max`                            | ✅ 11-08         |
 | 4   | seccomp: 全部 deny → 動くまで許可を足し、必要だった syscall 数を数える       | ✅ 11-11(16 個) |
-| 5   | `crates/sandbox-ns` として `Sandbox` に登録し、ベンチを流す                  | -                |
+| 5   | `crates/sandbox-ns` として `Sandbox` に登録し、ベンチを流す                  | 🔄 12-05: ヘルパー `ns-helper` 単体で `echo hi` が箱の中を通った。次は `SandboxNs` からの配線 |
 
 ## メモ
 

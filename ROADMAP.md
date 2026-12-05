@@ -14,7 +14,11 @@
   上限に当たったときの3つの振る舞い(殺す / `fork` を断る / 待たせる)を確かめた。PID namespace の init の性質(終了で全員 SIGKILL、中からのシグナルは届かない)も。
   ステップ 4 完了(11-11): `libseccomp` で全部 deny → 動くまで許可を足し、`sh -c 'echo hello'` に必要だったのは **16 個**
   (本来の仕事は `write` だけで、残りは起動と終了のお膳立て)。`exit_group` を禁止すると死ぬことすらできない、も体験した。
-  記録は `docs/notes/phase2-isolation.md`、コードは `experiments/oslearn/src/bin/myns.rs`。**次はステップ 5: `crates/sandbox-ns` + ベンチ**
+  記録は `docs/notes/phase2-isolation.md`、コードは `experiments/oslearn/src/bin/myns.rs`。
+  ステップ 5 進行中(12-05): `unshare(CLONE_NEWUSER)` はマルチスレッドだと EINVAL なので、箱作りはシングルスレッドのヘルパー
+  `ns-helper`(`crates/sandbox-ns/src/bin/ns-helper.rs`)に任せる設計に。cgroup をネスト(`mini-lambda/ns-helper`)し、
+  関数ディレクトリを `/function` に bind mount して、`echo hi | ns-helper guest/out/rootfs functions/echo index` で `hi` が返った。
+  **次は `SandboxNs` から `ns-helper` を起動する配線 → ベンチ**
 - **Phase 1(縦の配線 + 計測基盤)完了(2026-10-22)** — `POST /invoke/{name}` → `sandbox-process` → stdout が返る。
   タイムアウト(manifest の `timeout_ms`)、プロセスグループごとの kill、正常終了後の孫の掃除まで。
   コールドスタート p50 3.7 ms(うち `invoke` 3.2 ms、`strace` で読むと `bash` 起動時の動的リンクと `PATH` 探索が大半)。
@@ -242,7 +246,7 @@ trait Instance: Send {
 - [x] `pivot_root` で最小rootfsに切り替え(11-01)
 - [x] cgroup v2: `memory.max`, `cpu.max`, `pids.max` を直接ファイルに書く(11-08)
 - [x] `libseccomp-rs` でseccomp-bpfフィルタ。**まず全部deny → 動くまで許可を足す**方式で、必要なsyscall数を数える(11-11、`echo hello` で 16 個)
-- [ ] `Sandbox` 実装として登録し、ベンチを流す
+- [ ] `Sandbox` 実装として登録し、ベンチを流す — ヘルパー `ns-helper` 単体は動いた(12-05)
 
 ### 答えられるようになるべき問い
 

@@ -7,9 +7,7 @@
 
 use anyhow::Context;
 use std::{
-    env,
-    ffi::CString,
-    fs,
+    env, fs,
     io::{Error, ErrorKind},
     path::Path,
 };
@@ -18,7 +16,7 @@ use nix::{
     mount::{self, MntFlags, MsFlags, umount2},
     sched::{self, CloneFlags},
     sys::wait::waitpid,
-    unistd::{ForkResult, chdir, execv, execvp, fork, getgid, getpid, getuid, pivot_root},
+    unistd::{ForkResult, chdir, execv, fork, getgid, getpid, getuid, pivot_root},
 };
 
 // 関数定義とか rootfs とかおいてあるディレクトリのパス
