@@ -18,7 +18,7 @@ use nix::{
     mount::{self, MntFlags, MsFlags, umount2},
     sched::{self, CloneFlags},
     sys::wait::waitpid,
-    unistd::{ForkResult, chdir, execv, fork, getgid, getpid, getuid, pivot_root},
+    unistd::{ForkResult, chdir, execv, execvp, fork, getgid, getpid, getuid, pivot_root},
 };
 
 // 関数定義とか rootfs とかおいてあるディレクトリのパス
@@ -64,16 +64,28 @@ fn main() -> anyhow::Result<()> {
             let parent_cgroup = Path::new(
                 "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/mini-lambda",
             );
-            let crgoup_root = parent_cgroup.join("ns-helper");
-            fs::create_dir_all(&crgoup_root)?;
+            let cgroup_root = parent_cgroup.join("ns-helper");
+
+            // このスクリプトを度々動かしているので、カウンタをリセットするために、cgroup を削除しておく。
+            // ※ 最初にスクリプトを動かすときはまだディレクトリがないので、そのエラーだけは無視しておく。
+            match (fs::remove_dir(&cgroup_root), fs::remove_dir(parent_cgroup)) {
+                (Err(e1), Err(e2))
+                    if e1.kind() != ErrorKind::NotFound || e2.kind() != ErrorKind::NotFound =>
+                {
+                    panic!("cgroup の削除に失敗しました: {e1} {e2}");
+                }
+                _ => (),
+            }
+
+            fs::create_dir_all(&cgroup_root)?;
             fs::write(
                 parent_cgroup.join("cgroup.subtree_control"),
                 "+memory +pids",
             )?; // ネストした cgroup
             // でもリソース制限が有効になるようにする。
-            fs::write(crgoup_root.join("memory.max"), "10M")?; // FIXME: ここは manifest.toml から読み取る必要がある。
-            fs::write(crgoup_root.join("memory.swap.max"), "0")?;
-            fs::write(crgoup_root.join("pids.max"), "2")
+            fs::write(cgroup_root.join("memory.max"), "10M")?; // FIXME: ここは manifest.toml から読み取る必要がある。
+            fs::write(cgroup_root.join("memory.swap.max"), "0")?;
+            fs::write(cgroup_root.join("pids.max"), "2")
                 .context("pids.max の書き込みに失敗しました。")?; // NOTE: 特に指定はないけどいったん固定値にしておく。
 
             match unsafe { fork() }? {
@@ -84,12 +96,12 @@ fn main() -> anyhow::Result<()> {
                 }
                 ForkResult::Child => {
                     let resource_root = Path::new(RESOURCE_ROOT);
-                    let new_root = resource_root.join(rootfs);
+                    let new_root = resource_root.join(&rootfs);
                     let old_root = new_root.join("old-root");
                     fs::create_dir_all(&old_root)
                         .context("old_root ディレクトリの作成に失敗しました。")?;
                     fs::write(
-                        crgoup_root.join("cgroup.procs"),
+                        cgroup_root.join("cgroup.procs"),
                         getpid().as_raw().to_string(),
                     )
                     .context("cgroup.procs の書き込みに失敗しました。")?;
@@ -123,7 +135,9 @@ fn main() -> anyhow::Result<()> {
                     // func_dir も見えるようにする必要がある。
                     // /old-dir/${resource_root}/${func_dir} に見えているはず。
                     let new_func_dir = "/function";
-                    let host_func_dir = Path::new("/old-root").join(RESOURCE_ROOT).join(&func_dir);
+                    let host_func_dir = Path::new("/old-root")
+                        .join(resource_root.strip_prefix("/")?)
+                        .join(&func_dir);
                     // FIXME: 関数ディレクトリは読み取り専用にしておいたほうが安全。`man 2 mount` の
                     // Creating a bind mount と Remounting on exisiting mount
                     // を読んで読み取り専用にする方法を調べる。
@@ -146,14 +160,9 @@ fn main() -> anyhow::Result<()> {
                     // `manifest.toml` の `runtime` に応じた起動をしないといけないはず。
                     // 一旦、`runtime: script` を対象とする。
                     // あとやること：ハンドラーを受け取って、ハンドラーのスクリプトを実行する。
-                    let script_path = Path::new("/function")
-                        .join(&func_dir)
-                        .join(handler)
-                        .into_string()
-                        .unwrap();
-                    println!("script_path: {script_path}");
-                    let script = CString::new(script_path)?;
-                    execv(&script, &[&script])?;
+                    let script = c"/function/index";
+                    execv(script, &[&script]).context("script の実行に失敗しました。")?;
+                    // execvp(c"ls", &[c"ls", c"-l", c"/bin"])?;
                 }
             }
 
