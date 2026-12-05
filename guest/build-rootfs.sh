@@ -22,7 +22,8 @@ if ! file -L "$busybox" | grep -q "statically linked"; then
 fi
 
 rm -rf "$out"
-mkdir -p "$out"/{bin,proc,dev,tmp,etc,root}
+# function/ は関数のディレクトリを bind mount する貼り付け先(sandbox-ns の ns-helper が使う)
+mkdir -p "$out"/{bin,proc,dev,tmp,etc,root,function}
 chmod 1777 "$out/tmp"
 # bind mount の貼り付け先。中身は空の普通のファイルで、これ自体はデバイスではない
 touch "$out/dev/null"
