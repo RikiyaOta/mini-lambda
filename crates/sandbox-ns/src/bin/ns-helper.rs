@@ -5,6 +5,7 @@
 //!
 //! 中身は `experiments/oslearn/src/bin/myns.rs` でやったことを移していく。作者が書く。
 
+use anyhow::Context;
 use std::{
     env,
     ffi::CString,
@@ -60,13 +61,20 @@ fn main() -> anyhow::Result<()> {
             // 不要になったときの削除は `Instance::destroy` の責務だと判断する。
             //
             // リソースの制限値については関数定義に書き込んでおくはず。
-            let crgoup_root = Path::new(
-                "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/mini-lambda/ns-helper",
+            let parent_cgroup = Path::new(
+                "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/mini-lambda",
             );
-            fs::create_dir_all(crgoup_root)?;
+            let crgoup_root = parent_cgroup.join("ns-helper");
+            fs::create_dir_all(&crgoup_root)?;
+            fs::write(
+                parent_cgroup.join("cgroup.subtree_control"),
+                "+memory +pids",
+            )?; // ネストした cgroup
+            // でもリソース制限が有効になるようにする。
             fs::write(crgoup_root.join("memory.max"), "10M")?; // FIXME: ここは manifest.toml から読み取る必要がある。
             fs::write(crgoup_root.join("memory.swap.max"), "0")?;
-            fs::write(crgoup_root.join("pids.max"), "2")?; // NOTE: 特に指定はないけどいったん固定値にしておく。
+            fs::write(crgoup_root.join("pids.max"), "2")
+                .context("pids.max の書き込みに失敗しました。")?; // NOTE: 特に指定はないけどいったん固定値にしておく。
 
             match unsafe { fork() }? {
                 ForkResult::Parent { child } => {
@@ -78,19 +86,22 @@ fn main() -> anyhow::Result<()> {
                     let resource_root = Path::new(RESOURCE_ROOT);
                     let new_root = resource_root.join(rootfs);
                     let old_root = new_root.join("old-root");
-                    fs::create_dir_all(&old_root)?;
+                    fs::create_dir_all(&old_root)
+                        .context("old_root ディレクトリの作成に失敗しました。")?;
                     fs::write(
                         crgoup_root.join("cgroup.procs"),
                         getpid().as_raw().to_string(),
-                    )?;
+                    )
+                    .context("cgroup.procs の書き込みに失敗しました。")?;
                     mount::mount(
                         Some(&new_root),
                         &new_root,
                         None::<&str>,
                         MsFlags::MS_BIND,
                         None::<&str>,
-                    )?;
-                    pivot_root(&new_root, &old_root)?;
+                    )
+                    .context("new_root の mount (MS_BIND) に失敗しました。")?;
+                    pivot_root(&new_root, &old_root).context("pivot_root に失敗しました。")?;
                     let new_dev_null = "/dev/null";
                     let host_dev_null = "/old-root/dev/null";
                     mount::mount(
@@ -99,14 +110,16 @@ fn main() -> anyhow::Result<()> {
                         None::<&str>,
                         MsFlags::MS_BIND,
                         None::<&str>,
-                    )?;
+                    )
+                    .context("/dev/null の mount (MS_BIND) に失敗しました。")?;
                     mount::mount(
                         Some("proc"),
                         "/proc",
                         Some("proc"),
                         MsFlags::empty(),
                         None::<&str>,
-                    )?;
+                    )
+                    .context("/proc の mount に失敗しました。")?;
                     // func_dir も見えるようにする必要がある。
                     // /old-dir/${resource_root}/${func_dir} に見えているはず。
                     let new_func_dir = "/function";
@@ -120,10 +133,12 @@ fn main() -> anyhow::Result<()> {
                         None::<&str>,
                         MsFlags::MS_BIND,
                         None::<&str>,
-                    )?;
+                    )
+                    .context("/function のマウントに失敗しました。")?;
 
                     chdir("/")?;
-                    umount2("/old-root", MntFlags::MNT_DETACH)?;
+                    umount2("/old-root", MntFlags::MNT_DETACH)
+                        .context("/old-root の umount2 に失敗しました。")?;
 
                     // TODO: seccomp の何かしらのフィルターを追加？
 
